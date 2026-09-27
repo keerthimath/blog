@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Proposes, DQX Disposes: Part 2</title>
+<meta name="description" content="Part 2: moving the self-healing quarantine pipeline inside the data-quality app — one job, one page, and a human approval before anything reaches the target table.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+
+<style>
+  :root {
+    --ground: #F3F5F2;
+    --surface: #FFFFFF;
+    --sunk: #EBEEE9;
+    --ink: #1A1F1C;
+    --ink-soft: #495049;
+    --ink-faint: #79817A;
+    --rule: #D9DDD6;
+    --accent: #1E6B54;
+    --accent-ink: #16513F;
+    --accent-soft: #E3EFE8;
+    --warn: #A2652C;
+    --warn-soft: #F1E7D9;
+    --fail: #9B3B33;
+    --fail-soft: #F0DFDC;
+    --shadow: 0 1px 2px rgba(26,31,28,.04), 0 8px 24px -12px rgba(26,31,28,.12);
+
+    --font-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+    --font-body: "Source Serif 4", Georgia, "Times New Roman", serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --measure: 42rem;
+    --wide: 60rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #121613;
+      --surface: #1A201C;
+      --sunk: #0F130F;
+      --ink: #E8ECE6;
+      --ink-soft: #A6AFA6;
+      --ink-faint: #79827A;
+      --rule: #2C332D;
+      --accent: #5CC0A0;
+      --accent-ink: #7FD1B5;
+      --accent-soft: #17281F;
+      --warn: #D49B65;
+      --warn-soft: #2C2318;
+      --fail: #D28178;
+      --fail-soft: #2D1D1B;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.55);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #121613;
+    --surface: #1A201C;
+    --sunk: #0F130F;
+    --ink: #E8ECE6;
+    --ink-soft: #A6AFA6;
+    --ink-faint: #79827A;
+    --rule: #2C332D;
+    --accent: #5CC0A0;
+    --accent-ink: #7FD1B5;
+    --accent-soft: #17281F;
+    --warn: #D49B65;
+    --warn-soft: #2C2318;
+    --fail: #D28178;
+    --fail-soft: #2D1D1B;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.55);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 1.1875rem;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+    font-optical-sizing: auto;
+  }
+
+  .page {
+    display: grid;
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding: 0 1.4rem 6rem;
+  }
+
+  /* ---- rail ---- */
+  .rail { display: none; }
+
+  @media (min-width: 1140px) {
+    .page {
+      grid-template-columns: 15rem minmax(0, var(--wide));
+      justify-items: start;
+      column-gap: 2rem;
+      padding-right: 2rem;
+    }
+    .masthead, .flow, .content { grid-column: 2; }
+    .rail {
+      display: block;
+      grid-column: 1;
+      grid-row: 2 / 4;
+      position: sticky;
+      top: 2.5rem;
+      align-self: start;
+      padding-top: .4rem;
+      font-family: var(--font-mono);
+      font-size: .72rem;
+      letter-spacing: .04em;
+    }
+    .rail ol { list-style: none; margin: 0; padding: 0; }
+    .rail li {
+      display: flex;
+      align-items: baseline;
+      gap: .7rem;
+      padding: .5rem 0;
+      color: var(--ink-faint);
+      transition: color .25s ease;
+      line-height: 1.3;
+    }
+    .rail li::before {
+      content: "";
+      flex: none;
+      width: 7px; height: 7px;
+      margin-top: .15rem;
+      border-radius: 50%;
+      background: var(--rule);
+      box-shadow: 0 0 0 3px var(--ground);
+      transition: background .25s ease, transform .25s ease;
+    }
+    .rail li.is-active { color: var(--ink); }
+    .rail li.is-active::before { background: var(--accent); transform: scale(1.25); }
+    .rail li.is-done { color: var(--ink-soft); }
+    .rail li.is-done::before { background: var(--accent); opacity: .5; }
+    .rail .rail-track {
+      position: relative;
+      border-left: 1px solid var(--rule);
+      margin-left: 3px;
+      padding-left: 1rem;
+    }
+  }
+
+  /* ---- masthead ---- */
+  .masthead {
+    width: 100%;
+    max-width: var(--measure);
+    padding: 5rem 0 2.5rem;
+  }
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: .78rem;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    margin: 0 0 1.6rem;
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: clamp(2.6rem, 7vw, 4.35rem);
+    line-height: 1.02;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+    margin: 0 0 1.4rem;
+  }
+  h1 em {
+    font-style: normal;
+    color: var(--accent);
+  }
+  .standfirst {
+    font-size: 1.32rem;
+    line-height: 1.5;
+    color: var(--ink-soft);
+    margin: 0 0 2rem;
+    text-wrap: pretty;
+  }
+  .byline {
+    font-family: var(--font-mono);
+    font-size: .8rem;
+    color: var(--ink-faint);
+    letter-spacing: .02em;
+    border-top: 1px solid var(--rule);
+    padding-top: 1.1rem;
+  }
+  .byline a { color: var(--accent-ink); text-decoration: none; }
+  .byline a:hover { text-decoration: underline; }
+
+  /* ---- content ---- */
+  .content { width: 100%; max-width: var(--measure); }
+  .content > * { max-width: var(--measure); }
+
+  section { margin-top: 3.4rem; }
+  section.lede { margin-top: 2rem; }
+
+  h2 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.9rem;
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    margin: 0 0 1.1rem;
+  }
+  h2 .h2-num {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-size: .8rem;
+    color: var(--accent-ink);
+    letter-spacing: .1em;
+    display: block;
+    margin-bottom: .5rem;
+  }
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.24rem;
+    letter-spacing: -0.01em;
+    margin: 2.3rem 0 .6rem;
+  }
+  p { margin: 0 0 1.2rem; }
+  .content a { color: var(--accent-ink); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+  strong { font-weight: 600; }
+  em { font-style: italic; }
+
+  ul { margin: 0 0 1.3rem; padding-left: 1.1rem; }
+  li { margin: 0 0 .55rem; padding-left: .3rem; }
+  li::marker { color: var(--accent); }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: .84em;
+    background: var(--sunk);
+    padding: .12em .38em;
+    border-radius: 4px;
+    border: 1px solid var(--rule);
+  }
+
+  /* ---- pull quote ---- */
+  .principle {
+    margin: 2.6rem 0;
+    padding: 0 0 0 1.4rem;
+    border-left: 3px solid var(--accent);
+  }
+  .principle p {
+    font-family: var(--font-body);
+    font-style: italic;
+    font-size: 1.5rem;
+    line-height: 1.34;
+    color: var(--ink);
+    margin: 0 0 .5rem;
+    text-wrap: pretty;
+  }
+  .principle .who {
+    font-family: var(--font-mono);
+    font-style: normal;
+    font-size: .74rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+  }
+
+  /* ---- figures ---- */
+  figure {
+    margin: 2.4rem 0;
+    width: 100%;
+    max-width: var(--wide);
+  }
+  @media (min-width: 1140px) {
+    figure { max-width: var(--wide); }
+  }
+  .figframe {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 1.6rem;
+    box-shadow: var(--shadow);
+    overflow-x: auto;
+  }
+  figure svg { display: block; width: 100%; height: auto; color: var(--ink); }
+  figcaption {
+    font-family: var(--font-mono);
+    font-size: .76rem;
+    line-height: 1.5;
+    color: var(--ink-faint);
+    margin-top: .85rem;
+    letter-spacing: .01em;
+  }
+  figcaption b { color: var(--ink-soft); font-weight: 600; }
+
+  /* ---- code block ---- */
+  .code {
+    background: var(--sunk);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    margin: 2rem 0;
+    max-width: var(--wide);
+    overflow: hidden;
+  }
+  .code-head {
+    font-family: var(--font-mono);
+    font-size: .72rem;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding: .7rem 1.1rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface);
+  }
+  .code pre {
+    margin: 0;
+    padding: 1.15rem 1.3rem;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: .82rem;
+    line-height: 1.7;
+    color: var(--ink);
+  }
+  .code .c { color: var(--ink-faint); }
+  .code .k { color: var(--accent-ink); }
+  .code .s { color: var(--warn); }
+
+  /* ---- chip grid ---- */
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin: 1.6rem 0 2rem;
+    max-width: var(--wide);
+  }
+  .chip {
+    font-family: var(--font-mono);
+    font-size: .8rem;
+    padding: .4rem .7rem;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    color: var(--ink-soft);
+  }
+  .chip span { color: var(--ink-faint); }
+
+  /* ---- queue table ---- */
+  .tablewrap { max-width: var(--wide); margin: 2rem 0; overflow-x: auto; }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: .8rem;
+  }
+  th, td {
+    text-align: left;
+    padding: .6rem .8rem;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  th {
+    font-weight: 600;
+    color: var(--ink-faint);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-size: .68rem;
+  }
+  td { color: var(--ink-soft); }
+  .pill {
+    display: inline-block;
+    padding: .16rem .5rem;
+    border-radius: 999px;
+    font-size: .72rem;
+    border: 1px solid;
+  }
+  .pill.pass { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent); }
+  .pill.hold { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
+  .pill.drop { color: var(--fail); background: var(--fail-soft); border-color: var(--fail); }
+  .pill.wait { color: var(--ink-faint); background: var(--sunk); border-color: var(--rule); }
+
+  /* ---- callout ---- */
+  .note {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: 1.2rem 1.4rem;
+    margin: 2rem 0;
+    max-width: var(--measure);
+  }
+  .note p { margin: 0; font-size: 1.02rem; line-height: 1.55; }
+  .note .note-label {
+    font-family: var(--font-mono);
+    font-size: .72rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    display: block;
+    margin-bottom: .4rem;
+  }
+
+  /* ---- close ---- */
+  .kicker-close {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 1.5rem;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: var(--accent);
+    margin: 2.4rem 0 0;
+    text-wrap: balance;
+  }
+
+  footer {
+    width: 100%;
+    max-width: var(--measure);
+    margin-top: 4.5rem;
+    padding-top: 1.4rem;
+    border-top: 1px solid var(--rule);
+    font-family: var(--font-mono);
+    font-size: .78rem;
+    line-height: 1.7;
+    color: var(--ink-faint);
+  }
+  footer a { color: var(--accent-ink); text-decoration: none; }
+
+  .reveal { opacity: 0; transform: translateY(12px); transition: opacity .6s ease, transform .6s ease; }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; }
+    .reveal { opacity: 1 !important; transform: none !important; transition: none; }
+    .rail li, .rail li::before { transition: none; }
+  }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+
+  /* ---- screenshots ---- */
+  .figframe.shot { padding: 0; overflow: hidden; }
+  .figframe.shot img { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="masthead">
+    <p class="kicker">Data quality · self-healing pipelines · Part 2</p>
+    <h1>Agent Proposes, DQX Disposes: <em>Bringing It Home</em></h1>
+    <p class="standfirst">The self-healing quarantine from Part 1 ran as a pipeline next to our data-quality app. It now runs inside it: same principles, one job, one page, and a person signing off before anything reaches the target table.</p>
+    <p class="byline">By Keerthi Math &middot; <a href="https://medium.com/@kirthi.im">medium.com/@kirthi.im</a> &middot; ~7 min read &middot; <a href="../agent-proposes-dqx-disposes/">Read Part 1 first</a></p>
+  </header>
+
+  <nav class="rail" aria-label="Sections">
+    <div class="rail-track">
+      <ol id="railList">
+        <li data-stage="why">Why move it</li>
+        <li data-stage="job">One job, three modes</li>
+        <li data-stage="start">Starting a run</li>
+        <li data-stage="cost">The cost model</li>
+        <li data-stage="sign">Stage, then sign</li>
+        <li data-stage="queue">The review queue</li>
+        <li data-stage="next">What&rsquo;s next</li>
+      </ol>
+    </div>
+  </nav>
+
+  <main class="content">
+
+    <section class="lede">
+      <p>In <a href="../agent-proposes-dqx-disposes/">Part 1</a> we turned a quarantine table from a graveyard into a queue that heals itself. Documented playbook fixes run first. An LLM proposes fixes for whatever is left. Every fix is re-validated against the exact checks that quarantined the row, and only passing rows go back to Silver.</p>
+      <p>That system worked, but it lived <em>beside</em> DQX Studio, the app where our rule owners write and approve their data-quality rules. It had its own Workflow, a parent job fanning out to one child run per table, a set of notebooks, and playbooks on a Volume that an external job read. The rules it re-validated against were owned by the app. The people who should approve a fix were in the app. The pipeline was not.</p>
+      <p>So we brought it home. This is what changed, what stayed the same, and what we learned when real quarantine tables met the design.</p>
+    </section>
+
+    <section data-stage="why">
+      <h2><span class="h2-num">01</span>Why move it inside</h2>
+      <p>Three things pulled the pipeline into the app.</p>
+      <ul>
+        <li><strong>Re-validation has to read the same rules.</strong> Part 1&rsquo;s promise, &ldquo;re-run the exact checks that quarantined it,&rdquo; only holds when both sides read from one place. The app already owns the approved rules for every table, so the remediation run now gets them straight from there.</li>
+        <li><strong>Approval belongs where people already approve things.</strong> Rule owners review and approve rules in the app. Approving a batch of fixed rows is the same kind of decision, made by the same people.</li>
+        <li><strong>One page instead of three tools.</strong> Starting a run, reading what the LLM decided, approving the merge and working through escalations used to mean the Workflows UI, a notebook and a SQL editor. Now it is one page under <em>Automation</em>.</li>
+      </ul>
+      <p>The two principles did not move an inch. <strong>The agent proposes; DQX disposes.</strong> <strong>Documented fixes beat guessed fixes.</strong> Everything below is scaffolding around those two sentences.</p>
+    </section>
+
+    <section data-stage="job">
+      <h2><span class="h2-num">02</span>One job, three modes</h2>
+      <p>The parent-and-child Workflow became a single serverless job that the app starts on demand, one run per table. It uses the same task-runner wheel and service principal as the app&rsquo;s other background work, but it is a separate job so remediation runs queue behind each other without holding up anything else. Runs share the review queue, so they deliberately run one at a time.</p>
+      <p>The job has three modes:</p>
+      <ul>
+        <li><strong>Remediate</strong>: triage, playbook, LLM fallback, re-check, stage. It writes to the review queue and a staging table in the app&rsquo;s own schema, and <em>nothing</em> to the target table.</li>
+        <li><strong>Dry run</strong>: the deterministic half only. It reports what the playbook would fix, how many of those rows would pass re-check, how many would go to the LLM, and the estimated update/insert split. It writes nothing.</li>
+        <li><strong>Merge</strong>: runs only after someone approves a remediate run, and merges that run&rsquo;s staged rows into the target.</li>
+      </ul>
+      <p>Splitting &ldquo;fix&rdquo; from &ldquo;write&rdquo; into two job runs is the biggest structural change from Part 1. In Part 1, a confidence gate decided whether a batch was merged automatically. Now a merge always waits for a person.</p>
+    </section>
+
+    <section data-stage="start">
+      <h2><span class="h2-num">03</span>Starting a run</h2>
+      <p>A run starts from one of two places. The first is a <strong>pipeline quarantine table</strong>, written by an ingestion job that validates with DQX; this is Part 1&rsquo;s world. The second is the <strong>app&rsquo;s own quarantine records</strong>: rows the app quarantined during its own validation runs.</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="newrun.png" alt="The New remediation run page: pick a pipeline quarantine table or app quarantine records, see the detected target table, merge keys and pending rows, the playbook status and LLM fallback settings, and choose Remediate or Dry run." width="2000" height="1890" loading="lazy"></div>
+        <figcaption><b>Figure 1.</b> Starting a run. The target and merge keys are read from the quarantine table itself; the playbook status shows how many entries are ready to run. Table names and numbers are illustrative.</figcaption>
+      </figure>
+
+      <p>Part 1 assumed one tidy quarantine layout. Real tables were messier, and most of the work of moving in was absorbing that:</p>
+      <ul>
+        <li><strong>Column names drift between pipeline versions.</strong> Some tables record failures in <code>_error</code>/<code>_warning</code>, others in <code>_errors</code>/<code>_warnings</code>. The job reads whichever exists.</li>
+        <li><strong>Row identity isn&rsquo;t always there.</strong> Where the pipeline wrote a <code>_row_id</code>, we use it. Where it didn&rsquo;t, we hash the data columns, which is stable enough to track a row across runs.</li>
+        <li><strong>Merge keys are often missing.</strong> The column meant to carry the business key was frequently empty. When it is, the app suggests the columns of the table&rsquo;s uniqueness rule and lets the person starting the run change them. A merge without a trustworthy key is not a merge you want.</li>
+        <li><strong>One quarantine table can feed several targets.</strong> We found quarantine tables holding rows bound for two different Silver tables. Each run now picks one target and only works on that target&rsquo;s rows.</li>
+      </ul>
+
+      <div class="note">
+        <span class="note-label">Monitor-only rules</span>
+        <p>Some checks exist to watch a trend, not to block data, and they are labelled <code>monitor_only</code>. Their failures are ignored during triage, and a row whose only failures are monitor-only is left alone. The same checks, along with cross-table SQL checks that read whole tables rather than the row in hand, are left out of the re-check.</p>
+      </div>
+    </section>
+
+    <section data-stage="cost">
+      <h2><span class="h2-num">04</span>The cost model didn&rsquo;t change</h2>
+      <p>The first question we got after the move was whether a quarantine table with 100,000 rows now means 100,000 LLM calls. It doesn&rsquo;t, and it never did.</p>
+
+      <div class="principle">
+        <p>One model call per failure pattern. Spark applies the answer to every row.</p>
+        <span class="who">Still the cost model</span>
+      </div>
+
+      <p>Rows are grouped by the set of rules they failed together. Each group gets one <code>ai_query</code> call, with the rule, the flagged columns, a small sample of failing values and a few passing values from the target. The model answers <em>fix</em>, <em>reject</em> or <em>escalate</em>. A fix must be a transform from the same fixed vocabulary as Part 1, it may only touch the rule&rsquo;s own columns, and its regex patterns are length-limited. Spark then applies the transform to every row in the group. Ten rows or a hundred thousand, the call count is the same.</p>
+      <p>Two limits are separate on purpose. <strong>Max LLM calls</strong> caps the number of failure patterns sent to the model in one run; patterns past the cap go to people instead. <strong>Rows per run</strong> caps how many quarantined rows one run reads, so a very large quarantine table is worked through over several runs, each picking up where the last stopped.</p>
+    </section>
+
+    <section data-stage="sign">
+      <h2><span class="h2-num">05</span>Stage, then sign</h2>
+      <p>A remediate run ends in one of a few states. The interesting one is <em>awaiting approval</em>: rows have been fixed, have passed the table&rsquo;s own rules, and are sitting in a staging table.</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="detail.png" alt="A run waiting for approval: counts for triaged, fixed by playbook, fixed by LLM, staged, escalated and rejected rows; a table of staged fixes with before and after values; the LLM's decisions with confidence and reasoning; and an approval bar to merge the rows or reject the run." width="2880" height="1380" loading="lazy"></div>
+        <figcaption><b>Figure 2.</b> The run page an approver sees. Every staged fix shows its before and after value and who proposed it; every LLM decision shows its reasoning. Illustrative data.</figcaption>
+      </figure>
+
+      <p>The approval step has a few rules, each earned the hard way in someone else&rsquo;s incident review:</p>
+      <ul>
+        <li><strong>The requester can&rsquo;t approve their own run.</strong> Four eyes, always.</li>
+        <li><strong>The approver needs write access to the target.</strong> The merge runs as a service principal, so the app checks the approver&rsquo;s own privileges on the target table first. Approval can&rsquo;t become a way to write to a table you couldn&rsquo;t write to yourself.</li>
+        <li><strong>Rejecting a run discards its staged rows</strong> and marks them rejected, so the next run doesn&rsquo;t quietly propose the same fix again.</li>
+        <li><strong>A failed merge isn&rsquo;t lost work.</strong> If the merge job fails, the run goes back to awaiting approval with the error shown, and the staged rows stay where they are.</li>
+      </ul>
+      <p>We also refuse to stage two fixed rows with the same merge key. They are escalated instead, because a merge has to know which one wins, and that is a business decision.</p>
+    </section>
+
+    <section data-stage="queue">
+      <h2><span class="h2-num">06</span>The review queue writes the playbook</h2>
+      <p>Everything that can&rsquo;t be fixed automatically lands in the review queue: low-confidence LLM answers, rows that still fail after their fix, rows flagged by cross-table rules, and rows no playbook covers when the LLM is off.</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="queue.png" alt="The review queue: escalated rows with the rules they failed, why they are there, the last proposed fix, and actions to add a playbook fix or reject the row." width="2880" height="1240" loading="lazy"></div>
+        <figcaption><b>Figure 3.</b> The review queue. Each row says why it needs a person and what was last proposed. Illustrative data.</figcaption>
+      </figure>
+
+      <p>Every row has two actions: <strong>Reject</strong>, which settles it for good, and <strong>Add playbook fix</strong>. The second opens the table&rsquo;s playbook with an entry for that rule already filled in, waiting for a strategy. Once a rule owner fills it in, the next run picks the escalated rows up again, through the playbook only. We don&rsquo;t ask the LLM a second time about a failure pattern it already declined; it would give the same answer.</p>
+      <p>This is the loop we wanted all along. Escalations aren&rsquo;t just a to-do list. They are where new documented fixes come from, and each documented fix moves a whole class of rows from &ldquo;a person looks at it&rdquo; to &ldquo;handled deterministically.&rdquo;</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="runs.png" alt="The Remediation activity page: counts of runs awaiting approval, rows merged in the last 30 days, rows escalated to people and the share fixed by the playbook, above a list of recent runs with their outcome and status." width="2880" height="1520" loading="lazy"></div>
+        <figcaption><b>Figure 4.</b> The activity page. <em>Fixed by playbook</em> is the number we watch: as the review queue turns into playbook entries, it should climb. Illustrative data.</figcaption>
+      </figure>
+    </section>
+
+    <section data-stage="next">
+      <h2><span class="h2-num">07</span>What&rsquo;s next</h2>
+      <p>Moving into the app solved our problem. It didn&rsquo;t solve it for everyone who uses DQX. The pieces that aren&rsquo;t specific to our app (a declarative playbook, a registry of remediation strategies, and re-validation as a contract) belong in DQX itself. We&rsquo;ve proposed that <a href="https://github.com/databrickslabs/dqx/issues/1555">upstream</a>. Running the pattern for real has given us sharper answers to its open questions, especially how to identify a row for merge-back and whether playbooks should key on a check&rsquo;s name or its fingerprint.</p>
+      <p>Closer to home, per-table schedules are next, so the tables with a well-tended playbook remediate on their own and wait for a signature.</p>
+      <p>The lesson from Part 1 still holds, with one addition. The LLM is still the least important component. The scaffolding matters more: deterministic-first routing, the fixed vocabulary, re-validation, the retry cap. And there is now one more piece of scaffolding: a person, with the right access, looking at the diff before it lands.</p>
+      <p class="kicker-close">Agent proposes. DQX disposes. A person signs.</p>
+    </section>
+
+    <footer>
+      Built on Databricks &mdash; <a href="https://databrickslabs.github.io/dqx/">DQX</a> for quality checking, a serverless job for remediation runs, <code>ai_query()</code> for the model calls. Screens are recreations with illustrative table names and numbers.<br>
+      &copy; 2026 Keerthi Math &middot; <a href="https://medium.com/@kirthi.im">medium.com/@kirthi.im</a>
+    </footer>
+
+  </main>
+</div>
+
+<script>
+  (function () {
+    var stages = Array.prototype.slice.call(document.querySelectorAll("section[data-stage]"));
+    var items = {};
+    document.querySelectorAll("#railList li").forEach(function (li) { items[li.dataset.stage] = li; });
+
+    if (stages.length && "IntersectionObserver" in window) {
+      var seen = new Set();
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          var key = e.target.dataset.stage;
+          if (e.isIntersecting) seen.add(key);
+        });
+        // active = last stage whose top has passed the 40% line
+        var active = null;
+        stages.forEach(function (s) {
+          var r = s.getBoundingClientRect();
+          if (r.top < window.innerHeight * 0.4) active = s.dataset.stage;
+        });
+        Object.keys(items).forEach(function (k) {
+          items[k].classList.toggle("is-active", k === active);
+        });
+        var passedActive = active === null;
+        stages.forEach(function (s) {
+          var k = s.dataset.stage;
+          if (k === active) { passedActive = true; return; }
+          items[k].classList.toggle("is-done", !passedActive);
+        });
+      }, { threshold: [0, 0.4, 1], rootMargin: "0px 0px -55% 0px" });
+      stages.forEach(function (s) { io.observe(s); });
+
+      window.addEventListener("scroll", function () {
+        var active = null;
+        stages.forEach(function (s) {
+          if (s.getBoundingClientRect().top < window.innerHeight * 0.4) active = s.dataset.stage;
+        });
+        var passed = active === null;
+        Object.keys(items).forEach(function (k) {
+          items[k].classList.toggle("is-active", k === active);
+        });
+        stages.forEach(function (s) {
+          var k = s.dataset.stage;
+          if (k === active) { passed = true; return; }
+          items[k].classList.toggle("is-done", !passed);
+        });
+      }, { passive: true });
+    }
+
+    if (!window.matchMedia || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if ("IntersectionObserver" in window) {
+        var r = new IntersectionObserver(function (es) {
+          es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); r.unobserve(e.target); } });
+        }, { rootMargin: "0px 0px -10% 0px" });
+        document.querySelectorAll(".reveal").forEach(function (el) { r.observe(el); });
+      }
+    } else {
+      document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("in"); });
+    }
+  })();
+</script>
+</body>
+</html>
