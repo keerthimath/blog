@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Subscription You Actually Have</title>
+<meta name="description" content="Building an Azure subscription auditor: evidence-based app membership instead of name matching, findings you can filter in one tap, secrets that never touch disk, and a view inside Databricks workspaces.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+
+<style>
+  :root {
+    --ground: #F3F5F2;
+    --surface: #FFFFFF;
+    --sunk: #EBEEE9;
+    --ink: #1A1F1C;
+    --ink-soft: #495049;
+    --ink-faint: #79817A;
+    --rule: #D9DDD6;
+    --accent: #1E6B54;
+    --accent-ink: #16513F;
+    --accent-soft: #E3EFE8;
+    --warn: #A2652C;
+    --warn-soft: #F1E7D9;
+    --fail: #9B3B33;
+    --fail-soft: #F0DFDC;
+    --shadow: 0 1px 2px rgba(26,31,28,.04), 0 8px 24px -12px rgba(26,31,28,.12);
+
+    --font-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+    --font-body: "Source Serif 4", Georgia, "Times New Roman", serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --measure: 42rem;
+    --wide: 60rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #121613;
+      --surface: #1A201C;
+      --sunk: #0F130F;
+      --ink: #E8ECE6;
+      --ink-soft: #A6AFA6;
+      --ink-faint: #79827A;
+      --rule: #2C332D;
+      --accent: #5CC0A0;
+      --accent-ink: #7FD1B5;
+      --accent-soft: #17281F;
+      --warn: #D49B65;
+      --warn-soft: #2C2318;
+      --fail: #D28178;
+      --fail-soft: #2D1D1B;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.55);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #121613;
+    --surface: #1A201C;
+    --sunk: #0F130F;
+    --ink: #E8ECE6;
+    --ink-soft: #A6AFA6;
+    --ink-faint: #79827A;
+    --rule: #2C332D;
+    --accent: #5CC0A0;
+    --accent-ink: #7FD1B5;
+    --accent-soft: #17281F;
+    --warn: #D49B65;
+    --warn-soft: #2C2318;
+    --fail: #D28178;
+    --fail-soft: #2D1D1B;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.55);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 1.1875rem;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+    font-optical-sizing: auto;
+  }
+
+  .page {
+    display: grid;
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding: 0 1.4rem 6rem;
+  }
+
+  .rail { display: none; }
+
+  @media (min-width: 1140px) {
+    .page {
+      grid-template-columns: 15rem minmax(0, var(--wide));
+      justify-items: start;
+      column-gap: 2rem;
+      padding-right: 2rem;
+    }
+    .masthead, .flow, .content { grid-column: 2; }
+    .rail {
+      display: block;
+      grid-column: 1;
+      grid-row: 2 / 4;
+      position: sticky;
+      top: 2.5rem;
+      align-self: start;
+      padding-top: .4rem;
+      font-family: var(--font-mono);
+      font-size: .72rem;
+      letter-spacing: .04em;
+    }
+    .rail ol { list-style: none; margin: 0; padding: 0; }
+    .rail li {
+      display: flex;
+      align-items: baseline;
+      gap: .7rem;
+      padding: .5rem 0;
+      color: var(--ink-faint);
+      transition: color .25s ease;
+      line-height: 1.3;
+    }
+    .rail li::before {
+      content: "";
+      flex: none;
+      width: 7px; height: 7px;
+      margin-top: .15rem;
+      border-radius: 50%;
+      background: var(--rule);
+      box-shadow: 0 0 0 3px var(--ground);
+      transition: background .25s ease, transform .25s ease;
+    }
+    .rail li.is-active { color: var(--ink); }
+    .rail li.is-active::before { background: var(--accent); transform: scale(1.25); }
+    .rail li.is-done { color: var(--ink-soft); }
+    .rail li.is-done::before { background: var(--accent); opacity: .5; }
+    .rail .rail-track {
+      position: relative;
+      border-left: 1px solid var(--rule);
+      margin-left: 3px;
+      padding-left: 1rem;
+    }
+  }
+
+  .masthead {
+    width: 100%;
+    max-width: var(--measure);
+    padding: 5rem 0 2.5rem;
+  }
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: .78rem;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    margin: 0 0 1.6rem;
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: clamp(2.6rem, 7vw, 4.35rem);
+    line-height: 1.02;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+    margin: 0 0 1.4rem;
+  }
+  h1 em {
+    font-style: normal;
+    color: var(--accent);
+  }
+  .standfirst {
+    font-size: 1.32rem;
+    line-height: 1.5;
+    color: var(--ink-soft);
+    margin: 0 0 2rem;
+    text-wrap: pretty;
+  }
+  .byline {
+    font-family: var(--font-mono);
+    font-size: .8rem;
+    color: var(--ink-faint);
+    letter-spacing: .02em;
+    border-top: 1px solid var(--rule);
+    padding-top: 1.1rem;
+  }
+  .byline a { color: var(--accent-ink); text-decoration: none; }
+  .byline a:hover { text-decoration: underline; }
+
+  .content { width: 100%; max-width: var(--measure); }
+  .content > * { max-width: var(--measure); }
+
+  section { margin-top: 3.4rem; }
+  section.lede { margin-top: 2rem; }
+
+  h2 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.9rem;
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    margin: 0 0 1.1rem;
+  }
+  h2 .h2-num {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-size: .8rem;
+    color: var(--accent-ink);
+    letter-spacing: .1em;
+    display: block;
+    margin-bottom: .5rem;
+  }
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.24rem;
+    letter-spacing: -0.01em;
+    margin: 2.3rem 0 .6rem;
+  }
+  p { margin: 0 0 1.2rem; }
+  .content a { color: var(--accent-ink); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+  strong { font-weight: 600; }
+  em { font-style: italic; }
+
+  ul { margin: 0 0 1.3rem; padding-left: 1.1rem; }
+  li { margin: 0 0 .55rem; padding-left: .3rem; }
+  li::marker { color: var(--accent); }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: .84em;
+    background: var(--sunk);
+    padding: .12em .38em;
+    border-radius: 4px;
+    border: 1px solid var(--rule);
+  }
+
+  .principle {
+    margin: 2.6rem 0;
+    padding: 0 0 0 1.4rem;
+    border-left: 3px solid var(--accent);
+  }
+  .principle p {
+    font-family: var(--font-body);
+    font-style: italic;
+    font-size: 1.5rem;
+    line-height: 1.34;
+    color: var(--ink);
+    margin: 0 0 .5rem;
+    text-wrap: pretty;
+  }
+  .principle .who {
+    font-family: var(--font-mono);
+    font-style: normal;
+    font-size: .74rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+  }
+
+  figure {
+    margin: 2.4rem 0;
+    width: 100%;
+    max-width: var(--wide);
+  }
+  @media (min-width: 1140px) {
+    figure { max-width: var(--wide); }
+  }
+  .figframe {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 1.6rem;
+    box-shadow: var(--shadow);
+    overflow-x: auto;
+  }
+  figure svg { display: block; width: 100%; height: auto; color: var(--ink); }
+  figcaption {
+    font-family: var(--font-mono);
+    font-size: .76rem;
+    line-height: 1.5;
+    color: var(--ink-faint);
+    margin-top: .85rem;
+    letter-spacing: .01em;
+  }
+  figcaption b { color: var(--ink-soft); font-weight: 600; }
+
+  .code {
+    background: var(--sunk);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    margin: 2rem 0;
+    max-width: var(--wide);
+    overflow: hidden;
+  }
+  .code-head {
+    font-family: var(--font-mono);
+    font-size: .72rem;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding: .7rem 1.1rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface);
+  }
+  .code pre {
+    margin: 0;
+    padding: 1.15rem 1.3rem;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: .82rem;
+    line-height: 1.7;
+    color: var(--ink);
+  }
+  .code .c { color: var(--ink-faint); }
+  .code .k { color: var(--accent-ink); }
+  .code .s { color: var(--warn); }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin: 1.6rem 0 2rem;
+    max-width: var(--wide);
+  }
+  .chip {
+    font-family: var(--font-mono);
+    font-size: .8rem;
+    padding: .4rem .7rem;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    color: var(--ink-soft);
+  }
+  .chip span { color: var(--ink-faint); }
+
+  .tablewrap { max-width: var(--wide); margin: 2rem 0; overflow-x: auto; }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: .8rem;
+  }
+  th, td {
+    text-align: left;
+    padding: .6rem .8rem;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  th {
+    font-weight: 600;
+    color: var(--ink-faint);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-size: .68rem;
+  }
+  td { color: var(--ink-soft); }
+  .pill {
+    display: inline-block;
+    padding: .16rem .5rem;
+    border-radius: 999px;
+    font-size: .72rem;
+    border: 1px solid;
+  }
+  .pill.pass { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent); }
+  .pill.hold { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
+  .pill.drop { color: var(--fail); background: var(--fail-soft); border-color: var(--fail); }
+  .pill.wait { color: var(--ink-faint); background: var(--sunk); border-color: var(--rule); }
+
+  .note {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: 1.2rem 1.4rem;
+    margin: 2rem 0;
+    max-width: var(--measure);
+  }
+  .note p { margin: 0; font-size: 1.02rem; line-height: 1.55; }
+  .note .note-label {
+    font-family: var(--font-mono);
+    font-size: .72rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    display: block;
+    margin-bottom: .4rem;
+  }
+
+  .kicker-close {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 1.5rem;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: var(--accent);
+    margin: 2.4rem 0 0;
+    text-wrap: balance;
+  }
+
+  footer {
+    width: 100%;
+    max-width: var(--measure);
+    margin-top: 4.5rem;
+    padding-top: 1.4rem;
+    border-top: 1px solid var(--rule);
+    font-family: var(--font-mono);
+    font-size: .78rem;
+    line-height: 1.7;
+    color: var(--ink-faint);
+  }
+  footer a { color: var(--accent-ink); text-decoration: none; }
+
+  .reveal { opacity: 0; transform: translateY(12px); transition: opacity .6s ease, transform .6s ease; }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; }
+    .reveal { opacity: 1 !important; transform: none !important; transition: none; }
+    .rail li, .rail li::before { transition: none; }
+  }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  .figframe.shot { padding: 0; overflow: hidden; }
+  .figframe.shot img { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="masthead">
+    <p class="kicker">Cloud governance · Azure &amp; Databricks</p>
+    <h1>The Subscription <em>You Actually Have</em></h1>
+    <p class="standfirst">Tags drift, wikis go stale, and the portal only answers the question you already know to ask. Here&rsquo;s how we built an auditor that reads an Azure subscription end to end, decides which resources belong to an app from evidence instead of names, and reaches inside Databricks workspaces where Azure stops looking.</p>
+    <p class="byline">By Keerthi Math &middot; <a href="https://medium.com/@kirthi.im">medium.com/@kirthi.im</a> &middot; ~9 min read</p>
+  </header>
+
+  <nav class="rail" aria-label="Article sections">
+    <div class="rail-track">
+      <ol id="railList">
+        <li data-stage="snapshot">A snapshot, not a service</li>
+        <li data-stage="findings">Findings over inventories</li>
+        <li data-stage="evidence">Evidence, not keywords</li>
+        <li data-stage="secrets">Secrets never touch disk</li>
+        <li data-stage="databricks">Below the Azure line</li>
+        <li data-stage="lessons">What we learned</li>
+      </ol>
+    </div>
+  </nav>
+
+  <main class="content">
+
+    <section class="lede">
+      <p>Ask three people what runs in a shared subscription and you get three answers, none of them complete. The portal will list every resource, but a list of a few hundred names doesn&rsquo;t tell you which ones are exposed to the internet, which ones an application actually depends on, or which ones nobody has touched in a year.</p>
+      <p>So we built the <strong>Azure Resource Auditor</strong>: a set of scripts that read a subscription through the <code>az</code> CLI, keep everything as JSON on disk, and turn it into two dashboards &mdash; one for the whole subscription, one for a single application &mdash; where every resource opens into its settings, findings, tags and access, and every finding can be filtered, exported or printed.</p>
+
+      <figure class="reveal">
+        <div class="figframe">
+          <svg viewBox="0 0 760 250" role="img" aria-labelledby="flowcap" xmlns="http://www.w3.org/2000/svg">
+            <title id="flowcap">The pipeline: the az CLI and the Databricks REST API feed a timestamped audit folder of JSON files; generators turn it into self-contained HTML dashboards, served by a small Flask app or opened straight from disk.</title>
+            <defs>
+              <marker id="f-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" fill="var(--ink-faint)"/>
+              </marker>
+            </defs>
+            <g font-family="var(--font-mono)" font-size="12">
+              <rect x="10" y="30" width="170" height="70" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="26" y="54" fill="var(--accent-ink)" font-size="10">SOURCES</text>
+              <text x="26" y="74" fill="var(--ink)">az CLI (ARM)</text>
+              <text x="26" y="90" fill="var(--ink)">Databricks REST</text>
+
+              <rect x="10" y="140" width="170" height="70" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="26" y="164" fill="var(--accent-ink)" font-size="10">OPTIONAL</text>
+              <text x="26" y="184" fill="var(--ink)">app code repos</text>
+              <text x="26" y="200" fill="var(--ink-faint)" font-size="10">paths + lines only</text>
+
+              <path d="M180 65 L244 110" stroke="var(--ink-faint)" marker-end="url(#f-ah)"/>
+              <path d="M180 175 L244 135" stroke="var(--ink-faint)" marker-end="url(#f-ah)"/>
+
+              <rect x="248" y="80" width="200" height="90" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+              <text x="264" y="104" fill="var(--accent-ink)" font-size="10">AUDIT FOLDER</text>
+              <text x="264" y="124" fill="var(--ink)">data/audit-&lt;time&gt;/</text>
+              <text x="264" y="142" fill="var(--ink-faint)" font-size="10">01-overview &hellip; 11-repos</text>
+              <text x="264" y="158" fill="var(--ink-faint)" font-size="10">JSON, gitignored</text>
+
+              <path d="M448 125 L512 125" stroke="var(--ink-faint)" marker-end="url(#f-ah)"/>
+
+              <rect x="516" y="30" width="234" height="80" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="532" y="54" fill="var(--accent-ink)" font-size="10">GENERATORS</text>
+              <text x="532" y="74" fill="var(--ink)">dashboard.html</text>
+              <text x="532" y="92" fill="var(--ink)">app-dashboard.html</text>
+
+              <rect x="516" y="140" width="234" height="80" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="532" y="164" fill="var(--accent-ink)" font-size="10">VIEW</text>
+              <text x="532" y="184" fill="var(--ink)">open from disk, or</text>
+              <text x="532" y="202" fill="var(--ink)">Flask home + settings</text>
+              <path d="M633 110 L633 136" stroke="var(--ink-faint)" marker-end="url(#f-ah)"/>
+            </g>
+          </svg>
+        </div>
+        <figcaption><b>Figure 1.</b> Collection and presentation are separate steps. The audit folder is the source of truth; dashboards are rebuilt from it in a second or two.</figcaption>
+      </figure>
+    </section>
+
+    <section data-stage="snapshot">
+      <h2><span class="h2-num">01</span>A snapshot, not a service</h2>
+      <p>The first decision was the least glamorous one: the dashboards are <strong>static HTML files with the data embedded</strong>. A generator reads the audit folder once and writes every resource into the page as a block of JSON; the browser draws rows, filters and detail panels from it. Nothing is fetched when you open the page.</p>
+      <p>That buys a lot. A dashboard opens straight from disk, works offline, can be emailed or hosted anywhere, and always shows exactly the audit it was built from. The small Flask app on top is optional &mdash; a home page, a settings form, and a button that starts a fresh audit in the background.</p>
+
+      <div class="principle">
+        <p>A dashboard file <em>is</em> the data. Treat it with the same care as the subscription it describes.</p>
+        <span class="who">The trade-off</span>
+      </div>
+
+      <p>The cost of embedding is that the file is the inventory: resource IDs, names and settings travel with it. That shaped everything that followed &mdash; audit output is gitignored, nothing real goes into the repo or its history, and the server asks for a password before anyone on the network can change settings or start an audit.</p>
+    </section>
+
+    <section data-stage="findings">
+      <h2><span class="h2-num">02</span>Findings over inventories</h2>
+      <p>A list of resources answers &ldquo;what exists.&rdquo; The more useful question is &ldquo;what should I look at,&rdquo; so every resource type has its own small set of checks, and each finding carries a severity:</p>
+
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Resource</th><th>Example check</th><th>Severity</th></tr></thead>
+          <tbody>
+            <tr><td>Storage account</td><td>anonymous blob access allowed</td><td><span class="pill drop">critical</span></td></tr>
+            <tr><td>Web / function app</td><td>secret stored in a plain app setting</td><td><span class="pill drop">critical</span></td></tr>
+            <tr><td>Network security group</td><td>inbound rule open to the internet</td><td><span class="pill drop">critical</span></td></tr>
+            <tr><td>Storage, SQL, AI services</td><td>public network access enabled</td><td><span class="pill hold">to review</span></td></tr>
+            <tr><td>Key Vault</td><td>purge protection off</td><td><span class="pill hold">to review</span></td></tr>
+            <tr><td>Any resource</td><td>no tags</td><td><span class="pill wait">info</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="overview.png" alt="The All resources dashboard: counts of resources, types, resource groups, regions and untagged resources, an environment bar, a findings panel listing critical findings first and then items to review with counts, and a bar chart of resources by category." width="2880" height="2000" loading="lazy"></div>
+        <figcaption><b>Figure 2.</b> The top of the All resources dashboard for a fictional subscription. Critical findings come first, then everything to review, each with how many resources it affects.</figcaption>
+      </figure>
+      <p>The dashboard puts the summary first &mdash; resource, type and region counts, an environment bar, a findings panel ranked by severity &mdash; and the detail second. Each row is one line: name, environment, resource group, region and a status tag like <em>2 to review</em>. Tapping a row opens its overview, configuration, findings, tags and role assignments, with the resource ID and a link to the portal.</p>
+      <p>Two small things turned out to matter most in practice: <strong>Critical</strong> and <strong>To review</strong> chips that filter the whole list in one tap, and export of exactly what&rsquo;s on screen &mdash; a CSV of the filtered rows, or a print-styled PDF of the page or of a single group.</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="review.png" alt="The dashboard filtered to To review: 19 of 51 resources, grouped by category with CSV and PDF buttons on each group. A web app is expanded to show its overview, configuration with public network access highlighted, two findings, its tags and role assignments." width="2880" height="2480" loading="lazy"></div>
+        <figcaption><b>Figure 3.</b> One tap on <em>To review</em> narrows the list to 19 of 51 resources. An expanded web app shows why: public network access is on, and a secret sits in a plain app setting.</figcaption>
+      </figure>
+
+    </section>
+
+    <section data-stage="evidence">
+      <h2><span class="h2-num">03</span>Evidence, not keywords</h2>
+      <p>The application dashboard started the way these things always start: &ldquo;anything whose name contains <code>orders</code>.&rdquo; It is a guess, and it&rsquo;s wrong in both directions &mdash; it pulls in unrelated resources that share a word, and it misses the storage account named after a team, the Key Vault shared across three apps, the log workspace nobody thought to rename.</p>
+      <p>So membership is now built from <strong>evidence</strong>. A few resources seed the app &mdash; ones carrying its tag, ones matching a keyword, ones its code references &mdash; and from every web or function app among them, the auditor follows what the app itself points at.</p>
+
+      <figure class="reveal">
+        <div class="figframe">
+          <svg viewBox="0 0 760 330" role="img" aria-labelledby="evcap" xmlns="http://www.w3.org/2000/svg">
+            <title id="evcap">An app in the centre with five kinds of links: an app setting pointing at a storage account, a Key Vault reference, a managed identity role on an AI service, VNet integration and a log workspace, and a deployment that created a network security group alongside it.</title>
+            <g font-family="var(--font-mono)" font-size="11">
+              <g stroke="var(--rule)" stroke-width="1.3">
+                <line x1="380" y1="165" x2="140" y2="60"/>
+                <line x1="380" y1="165" x2="620" y2="60"/>
+                <line x1="380" y1="165" x2="110" y2="200"/>
+                <line x1="380" y1="165" x2="650" y2="200"/>
+                <line x1="380" y1="165" x2="250" y2="290"/>
+                <line x1="380" y1="165" x2="510" y2="290"/>
+              </g>
+              <rect x="300" y="138" width="160" height="54" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+              <text x="380" y="162" text-anchor="middle" fill="var(--accent-ink)" font-size="10">SEED &middot; TAGGED</text>
+              <text x="380" y="180" text-anchor="middle" fill="var(--ink)">orders-api</text>
+
+              <rect x="40" y="36" width="200" height="48" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="54" y="56" fill="var(--accent-ink)" font-size="9.5">CONFIG</text>
+              <text x="54" y="73" fill="var(--ink)">ordersstore &middot; app setting</text>
+
+              <rect x="520" y="36" width="210" height="48" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="534" y="56" fill="var(--accent-ink)" font-size="9.5">CONFIG &middot; KEY VAULT REF</text>
+              <text x="534" y="73" fill="var(--ink)">shared-kv</text>
+
+              <rect x="10" y="176" width="200" height="48" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="24" y="196" fill="var(--accent-ink)" font-size="9.5">IDENTITY</text>
+              <text x="24" y="213" fill="var(--ink)">orders-ai &middot; role held</text>
+
+              <rect x="550" y="176" width="200" height="48" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="564" y="196" fill="var(--accent-ink)" font-size="9.5">NETWORK</text>
+              <text x="564" y="213" fill="var(--ink)">core-vnet &middot; subnet</text>
+
+              <rect x="150" y="266" width="200" height="48" rx="8" fill="var(--surface)" stroke="var(--rule)"/>
+              <text x="164" y="286" fill="var(--accent-ink)" font-size="9.5">NETWORK</text>
+              <text x="164" y="303" fill="var(--ink)">logs-ws &middot; diagnostics</text>
+
+              <rect x="410" y="266" width="200" height="48" rx="8" fill="var(--surface)" stroke="var(--warn)"/>
+              <text x="424" y="286" fill="var(--warn)" font-size="9.5">DEPLOYMENT</text>
+              <text x="424" y="303" fill="var(--ink)">orders-nsg &middot; same deploy</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption><b>Figure 4.</b> One tagged app pulls in what it actually uses. None of these resources needs the app&rsquo;s name, tag or keyword to be included &mdash; each carries the reason it was linked.</figcaption>
+      </figure>
+
+      <ul>
+        <li><strong>App settings and connection strings</strong> &mdash; hostnames like <code>*.blob.core.windows.net</code> or <code>*.vault.azure.net</code>, Key Vault references, resource IDs, storage account names in connection strings, App Insights keys.</li>
+        <li><strong>Managed identity</strong> &mdash; role assignments the app&rsquo;s identities hold on individual resources, plus Key Vault access policies for vaults that don&rsquo;t use RBAC.</li>
+        <li><strong>Network</strong> &mdash; VNet integration, private endpoints of anything already linked, and the Log Analytics workspace receiving the app&rsquo;s logs.</li>
+        <li><strong>Deployments</strong> &mdash; resources created in the same ARM deployment as the app.</li>
+        <li><strong>Code</strong> &mdash; when the app&rsquo;s repositories are configured, a generic scanner matches Azure hostnames, resource IDs, resource names and IaC resource types against the inventory.</li>
+      </ul>
+
+      <p>Every linked resource gets a <em>Why it&rsquo;s in this app</em> box, and the dashboard can group by how a resource was linked. Keyword matches are still allowed but labelled <em>Name match only</em> &mdash; the weakest evidence, shown as such.</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="app-links.png" alt="The Orders application dashboard grouped by how each resource was linked: tagged for the app, referenced in code, and used by the app. Above the list, the code repository scanned and one hostname found in code that does not exist in the subscription. A shared Key Vault is expanded, explaining it is included because of a Key Vault reference in an app setting and an access policy for the app identity." width="2880" height="2600" loading="lazy"></div>
+        <figcaption><b>Figure 5.</b> The application dashboard, grouped by how each resource was linked. The shared Key Vault carries neither the app&rsquo;s tag nor its name &mdash; it&rsquo;s here because an app setting references it and the app&rsquo;s identity has an access policy on it.</figcaption>
+      </figure>
+
+      <p>Picking the app itself got easier too. The home page suggests apps from tags like <code>application</code>, <code>service</code> or <code>project</code>, with resource counts, and offers every tag key and value as dropdowns. Switching subscriptions reads that subscription&rsquo;s tags live, and saving starts a new audit in the background.</p>
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="settings.png" alt="The settings form: a subscription dropdown from az account list, display names, suggested apps from tags, tag and value dropdowns with resource counts, optional name keywords, a password field, and a Save and run audit button, with a banner showing an audit in progress." width="2880" height="2800" loading="lazy"></div>
+        <figcaption><b>Figure 6.</b> Settings on the home page. The app is picked from a tag; saving needs a password and kicks off a fresh audit, whose progress shows at the top.</figcaption>
+      </figure>
+
+    </section>
+
+    <section data-stage="secrets">
+      <h2><span class="h2-num">04</span>Secrets never touch disk</h2>
+      <p>App settings are the richest source of links and the most dangerous thing to collect: they routinely hold connection strings with account keys. The collector never writes a value. Settings are piped from <code>az</code> straight into a sanitizer that keeps only the setting&rsquo;s name and what it points at.</p>
+
+      <div class="code">
+        <div class="code-head">what an app setting becomes</div>
+<pre><span class="c"># in:  AzureWebJobsStorage = "DefaultEndpointsProtocol=https;AccountName=ordersstore;AccountKey=&#9608;&#9608;&#9608;&#9608;"</span>
+{
+  <span class="s">"name"</span>: <span class="s">"AzureWebJobsStorage"</span>,
+  <span class="s">"refs"</span>: [{ <span class="s">"kind"</span>: <span class="s">"storageAccount"</span>, <span class="s">"name"</span>: <span class="s">"ordersstore"</span> }],
+  <span class="s">"keyVaultReference"</span>: <span class="k">false</span>,
+  <span class="s">"plainSecret"</span>: <span class="k">true</span>   <span class="c"># reported as a critical finding</span>
+}</pre>
+      </div>
+
+      <p>The same rule holds everywhere else. App Insights instrumentation keys are matched by a short hash, not stored. The repo scanner saves file paths and line numbers, never the line. Databricks components are reduced to names and settings, with environment variables and secret values left behind.</p>
+    </section>
+
+    <section data-stage="databricks">
+      <h2><span class="h2-num">05</span>Below the Azure line: Databricks</h2>
+      <p>Azure Resource Manager knows a Databricks workspace exists. It knows nothing about what&rsquo;s inside &mdash; model serving endpoints, clusters, jobs, SQL warehouses, pipelines, apps, catalogs. For a data platform that&rsquo;s most of the interesting surface, so the audit takes one more step: it asks <code>az</code> for an Entra ID token for the Azure Databricks application and reads each workspace&rsquo;s REST API with it.</p>
+
+      <div class="code">
+        <div class="code-head">a token for every workspace you can already open</div>
+<pre>az account get-access-token \
+  --resource <span class="s">2ff814a6-3304-4ab8-85cb-cd0e6f879c1d</span>   <span class="c"># the Azure Databricks app ID</span></pre>
+      </div>
+
+      <h3>Only what your team created</h3>
+      <p>The first version listed everything, and the list was mostly noise: every workspace ships with dozens of pay-per-token foundation model endpoints and a couple of system catalogs. The filter keys off how Databricks marks them rather than off names &mdash; a serving endpoint is built in when it has no creator and every entity it serves is a foundation model from <code>system.ai</code>; a catalog is built in when its type is <code>SYSTEM_CATALOG</code>. Custom and agent endpoints, and apps someone installed, stay. The workspace row says how many built-in items were left out.</p>
+
+      <h3>Jobs that deserve a second look</h3>
+      <p>Jobs are collected with their tasks and compute, and flagged <em>to review</em> when they run in performance-optimized serverless mode, when they use large compute, or when they&rsquo;re scheduled more often than hourly. Databricks doesn&rsquo;t expose DBU rates through its API, so cores stand in: the workspace&rsquo;s own node-type list gives each node&rsquo;s cores and GPUs, and GPU nodes, 32-core nodes or clusters that can reach 128 cores are flagged. Schedule frequency comes from the job&rsquo;s Quartz expression:</p>
+
+      <div class="code">
+        <div class="code-head">how often does a quartz schedule fire within an hour?</div>
+<pre><span class="k">def</span> quartz_runs_per_hour(expr):
+    sec, minute = expr.split()[:2]          <span class="c"># Quartz: sec min hour day month weekday</span>
+    <span class="k">return</span> count(sec, 60) * count(minute, 60)
+
+<span class="c"># "0 0 * * * ?"     -> 1    hourly, fine</span>
+<span class="c"># "0 */15 * * * ?"  -> 4    every 15 min, to review</span>
+<span class="c"># "0 * * * * ?"     -> 60   every minute, to review</span></pre>
+      </div>
+
+
+      <figure class="reveal">
+        <div class="figframe shot"><img src="databricks-jobs.png" alt="Dark theme. The dashboard searched for a QA Databricks workspace, with the Databricks jobs group open: eight jobs, several marked to review. A model retraining job is expanded, showing its weekly schedule, a GPU job cluster highlighted as large compute, its tags, and a note that access is managed with Databricks permissions, with an Open in Databricks button." width="2880" height="2600" loading="lazy"></div>
+        <figcaption><b>Figure 7.</b> Jobs inside a QA workspace, in the dark theme. The retraining job runs on a GPU node, so it&rsquo;s flagged as large compute; the link opens it in Databricks.</figcaption>
+      </figure>
+
+      <h3>Production data reachable from non-production</h3>
+      <p>Catalogs aren&rsquo;t listed as workspace contents at all &mdash; except when they&rsquo;re a problem. If a QA, dev, test or staging workspace can reach a production catalog, that catalog is listed with a critical finding and its isolation mode: <em>open</em> to every workspace on the metastore, or <em>bound</em> to specific workspaces. A QA catalog visible from production is fine and never flagged.</p>
+    </section>
+
+    <section data-stage="lessons">
+      <h2><span class="h2-num">06</span>What we learned</h2>
+
+      <h3>Permissions decide what you can see</h3>
+      <p>The audit sees exactly what its identity can see, and the gaps are quiet. Reader can list web apps but not their settings &mdash; that needs <code>Microsoft.Web/sites/config/list/action</code>. A Databricks workspace you aren&rsquo;t a user of answers <code>403</code>. So every refused call now reports the exact action it needed, and the dashboard shows it on the resource instead of pretending there was nothing to read.</p>
+
+      <h3>Environment from names is a heuristic</h3>
+      <p>Most of the environment logic infers <em>production</em>, <em>staging</em> or <em>test</em> from names and resource groups. It works well where naming is disciplined and silently misses everything else. The dashboard keeps an honest <em>Unclassified</em> bucket rather than guessing.</p>
+
+      <h3>Keep the real thing out of the repo</h3>
+      <p>Early on, audit output and real names made their way into commits. The fix wasn&rsquo;t a cleanup commit; it was a fresh history, gitignored data folders, generic examples everywhere, and a scan of every staged file against the names in the local audits before each commit. Cheap to run, and it has caught things a reviewer would have missed &mdash; like a home-directory path in a README.</p>
+
+      <div class="note">
+        <span class="note-label">The shape of it</span>
+        <p>Collect broadly, store only references, decide membership from evidence, and show every finding next to the reason it exists. The rest is presentation.</p>
+      </div>
+
+      <p class="kicker-close">Fewer guesses about what an app depends on. Findings you can filter in one tap. And a view inside the workspaces Azure can&rsquo;t see into.</p>
+    </section>
+
+    <footer>
+      Built with the <code>az</code> CLI and the Databricks REST API for collection, plain Python for the generators, and <a href="https://flask.palletsprojects.com/">Flask</a> for the optional home page and settings.<br>
+      &copy; 2026 Keerthi Math &middot; <a href="https://medium.com/@kirthi.im">medium.com/@kirthi.im</a>
+    </footer>
+
+  </main>
+</div>
+
+<script>
+  (function () {
+    var stages = Array.prototype.slice.call(document.querySelectorAll("section[data-stage]"));
+    var items = {};
+    document.querySelectorAll("#railList li").forEach(function (li) { items[li.dataset.stage] = li; });
+
+    if (stages.length && "IntersectionObserver" in window) {
+      var io = new IntersectionObserver(function () {
+        var active = null;
+        stages.forEach(function (s) {
+          var r = s.getBoundingClientRect();
+          if (r.top < window.innerHeight * 0.4) active = s.dataset.stage;
+        });
+        var passedActive = active === null;
+        Object.keys(items).forEach(function (k) {
+          items[k].classList.toggle("is-active", k === active);
+        });
+        stages.forEach(function (s) {
+          var k = s.dataset.stage;
+          if (k === active) { passedActive = true; return; }
+          items[k].classList.toggle("is-done", !passedActive);
+        });
+      }, { threshold: [0, 0.4, 1], rootMargin: "0px 0px -55% 0px" });
+      stages.forEach(function (s) { io.observe(s); });
+
+      window.addEventListener("scroll", function () {
+        var active = null;
+        stages.forEach(function (s) {
+          if (s.getBoundingClientRect().top < window.innerHeight * 0.4) active = s.dataset.stage;
+        });
+        var passed = active === null;
+        Object.keys(items).forEach(function (k) {
+          items[k].classList.toggle("is-active", k === active);
+        });
+        stages.forEach(function (s) {
+          var k = s.dataset.stage;
+          if (k === active) { passed = true; return; }
+          items[k].classList.toggle("is-done", !passed);
+        });
+      }, { passive: true });
+    }
+
+    if (!window.matchMedia || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if ("IntersectionObserver" in window) {
+        var r = new IntersectionObserver(function (es) {
+          es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); r.unobserve(e.target); } });
+        }, { rootMargin: "0px 0px -10% 0px" });
+        document.querySelectorAll(".reveal").forEach(function (el) { r.observe(el); });
+      }
+    } else {
+      document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("in"); });
+    }
+  })();
+</script>
+</body>
+</html>
