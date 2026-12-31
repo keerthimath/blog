@@ -9,6 +9,7 @@ Plain HTML, no build step (`.nojekyll` disables Jekyll processing).
 
 | date | post | path |
 |---|---|---|
+| 2026-12-31 | Every Resource Needs a Reason | [`every-resource-needs-a-reason/`](every-resource-needs-a-reason/) |
 | 2026-10-17 | The Subscription You Actually Have | [`azure-resource-auditor/`](azure-resource-auditor/) |
 | 2026-09-26 | Agent Proposes, DQX Disposes: Bringing It Home | [`agent-proposes-dqx-disposes-part-2/`](agent-proposes-dqx-disposes-part-2/) |
 | 2026-09-04 | Unmasking the Connected Consumer | [`unmasking-the-connected-consumer/`](unmasking-the-connected-consumer/) |
