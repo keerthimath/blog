@@ -5,6 +5,9 @@ Static site served via GitHub Pages at
 
 Plain HTML, no build step (`.nojekyll` disables Jekyll processing).
 
+> This repository is a cleaned copy of the private repo the posts were written in. Sample data in one post and the
+> commit author email were replaced throughout the history; commit dates are unchanged.
+
 ## Posts
 
 | date | post | path |
